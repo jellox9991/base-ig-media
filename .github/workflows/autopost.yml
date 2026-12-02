@@ -1,0 +1,63 @@
+# Daily Instagram auto-post for @base_architecture_ from queue/<date>/slots.json.
+# Runs on GitHub's servers, so it works with Jalal's PC off.
+# Switched on only when BOTH the IG_TOKEN secret exists AND the repo variable IG_AUTOPOST is "on"
+# (so it never doubles up with the old PC tasks during the changeover).
+name: autopost
+
+on:
+  schedule:                       # UTC = Kuwait - 3 h
+    - cron: "30 9 * * *"          # 12:30 slot 1 reel
+    - cron: "0 12 * * *"          # 15:00 slot 2 carousel
+    - cron: "0 16 * * *"          # 19:00 slot 3 reel
+    - cron: "30 17 * * *"         # 20:30 slot 4 carousel
+    - cron: "0 19 * * *"          # 22:00 slot 5 reel
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Slot to post now (1-5), or 'check' to only test the token"
+        required: true
+        default: "check"
+
+permissions:
+  contents: write                 # to commit posted/<date>.json
+
+concurrency:
+  group: autopost                 # never two posts at once
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    if: vars.IG_AUTOPOST == 'on' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none         # don't download the videos, only the files below
+          sparse-checkout: |
+            tools
+            queue
+            posted
+          sparse-checkout-cone-mode: true
+      - name: Work out the slot
+        id: s
+        run: |
+          case "${{ github.event.schedule }}" in
+            "30 9 * * *")  echo "arg=--slot 1" >> $GITHUB_OUTPUT ;;
+            "0 12 * * *")  echo "arg=--slot 2" >> $GITHUB_OUTPUT ;;
+            "0 16 * * *")  echo "arg=--slot 3" >> $GITHUB_OUTPUT ;;
+            "30 17 * * *") echo "arg=--slot 4" >> $GITHUB_OUTPUT ;;
+            "0 19 * * *")  echo "arg=--slot 5" >> $GITHUB_OUTPUT ;;
+            *) if [ "${{ inputs.slot }}" = "check" ]; then echo "arg=--check" >> $GITHUB_OUTPUT;
+               else echo "arg=--slot ${{ inputs.slot }}" >> $GITHUB_OUTPUT; fi ;;
+          esac
+      - name: Post
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+        run: python3 tools/post_slot.py ${{ steps.s.outputs.arg }}
+      - name: Save the log
+        if: always()
+        run: |
+          git config user.name "base-autopost"
+          git config user.email "jellox9991@users.noreply.github.com"
+          git add posted || true
+          git diff --cached --quiet || { git commit -m "posted log $(TZ=Asia/Kuwait date +%F)"; git pull --rebase -q; git push -q; }
